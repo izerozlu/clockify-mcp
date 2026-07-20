@@ -119,17 +119,16 @@ export async function listProjects(workspaceId: string): Promise<Project[]> {
   }));
 }
 
-export async function listRecentEntries(
+export async function listTimeEntriesInRange(
   workspaceId: string,
   userId: string,
-  days = 30
+  startIso: string,
+  endIso: string
 ): Promise<TimeEntry[]> {
-  const end = new Date();
-  const start = new Date(end.getTime() - days * 24 * 60 * 60 * 1000);
-
   const params = new URLSearchParams({
-    start: start.toISOString(),
-    end: end.toISOString(),
+    start: startIso,
+    end: endIso,
+    'page-size': '1000',
   });
 
   const response = await fetch(
@@ -143,11 +142,22 @@ export async function listRecentEntries(
   if (!response.ok) {
     const body = await readErrorBody(response);
     throw new Error(
-      `Error fetching recent time entries: ${response.status} ${response.statusText} - ${body}`
+      `Error fetching time entries: ${response.status} ${response.statusText} - ${body}`
     );
   }
 
   return (await response.json()) as TimeEntry[];
+}
+
+export async function listRecentEntries(
+  workspaceId: string,
+  userId: string,
+  days = 30
+): Promise<TimeEntry[]> {
+  const end = new Date();
+  const start = new Date(end.getTime() - days * 24 * 60 * 60 * 1000);
+
+  return listTimeEntriesInRange(workspaceId, userId, start.toISOString(), end.toISOString());
 }
 
 export async function createTimeEntry(

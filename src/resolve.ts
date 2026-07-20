@@ -22,8 +22,7 @@ const MAX_WORKSPACE_CANDIDATES = 5;
 const MAX_PROJECT_CANDIDATES = 15;
 
 export type Resolution<T> =
-  | { status: 'resolved'; value: T }
-  | { status: 'needs-selection'; message: string };
+  { status: 'resolved'; value: T } | { status: 'needs-selection'; message: string };
 
 export interface ResolvedWorkspace {
   id: string;
