@@ -47,10 +47,13 @@ From the repo root, register the built server in one command:
 
 ```bash
 claude mcp add clockify \
+  --scope user \
   --env API_KEY=your-clockify-key \
   --env CLOCKIFY_TZ=Europe/Istanbul \
   -- node "$(pwd)/dist/server.js"
 ```
+
+`--scope user` makes the server available in every directory. Drop the flag to register it only for the current project (the default `local` scope).
 
 ### Other MCP clients
 
@@ -72,24 +75,24 @@ Add an entry like this to your MCP client's configuration (adjust the path and e
 
 ### `create_time_entry`
 
-| Field | Required | Description |
-| --- | --- | --- |
-| `date` | yes | Day of the entry, `YYYY-MM-DD` |
-| `start` | yes | Start time, `HH:MM` (interpreted in `CLOCKIFY_TZ`) |
-| `end` | yes | End time, `HH:MM` |
-| `description` | no | Entry description (default empty) |
-| `project` | no | Project name (resolved to id internally) |
-| `workspace` | no | Workspace name (resolved to id internally) |
+| Field         | Required | Description                                        |
+| ------------- | -------- | -------------------------------------------------- |
+| `date`        | yes      | Day of the entry, `YYYY-MM-DD`                     |
+| `start`       | yes      | Start time, `HH:MM` (interpreted in `CLOCKIFY_TZ`) |
+| `end`         | yes      | End time, `HH:MM`                                  |
+| `description` | no       | Entry description (default empty)                  |
+| `project`     | no       | Project name (resolved to id internally)           |
+| `workspace`   | no       | Workspace name (resolved to id internally)         |
 
 ### `fill_standard_workdays`
 
-| Field | Required | Description |
-| --- | --- | --- |
-| `startDate` | no* | Start of range, `YYYY-MM-DD` |
-| `endDate` | no | End of range, `YYYY-MM-DD` (default today) |
-| `dates` | no* | Explicit list of `YYYY-MM-DD` dates (used as-is) |
-| `description` | no | Description applied to each entry |
-| `project` | no | Project name |
-| `workspace` | no | Workspace name |
+| Field         | Required | Description                                      |
+| ------------- | -------- | ------------------------------------------------ |
+| `startDate`   | no*      | Start of range, `YYYY-MM-DD`                     |
+| `endDate`     | no       | End of range, `YYYY-MM-DD` (default today)       |
+| `dates`       | no*      | Explicit list of `YYYY-MM-DD` dates (used as-is) |
+| `description` | no       | Description applied to each entry                |
+| `project`     | no       | Project name                                     |
+| `workspace`   | no       | Workspace name                                   |
 
 *Provide either `startDate` (a range, expanded to weekdays only) or `dates`.
