@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .idea/
+MEMORY.md
 .env
 .env.local
 .env.*.local
