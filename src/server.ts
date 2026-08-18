@@ -5,8 +5,17 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { fromZonedTime } from 'date-fns-tz';
 import { z } from 'zod';
 
-import { createTimeEntry, getCurrentUser, listTimeEntriesInRange } from './clockify.js';
-import { resolveProject, resolveWorkspace } from './resolve.js';
+import {
+  createTimeEntry,
+  deleteTimeEntry,
+  getCurrentUser,
+  listProjects,
+  listTasks,
+  listTimeEntriesInRange,
+  updateTimeEntry,
+  type TimeEntry,
+} from './clockify.js';
+import { resolveProject, resolveTask, resolveWorkspace } from './resolve.js';
 
 function getTimeZone(): string {
   return process.env.CLOCKIFY_TZ || Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -67,6 +76,45 @@ function todayInTimeZone(tz: string): string {
   return dateInTimeZone(new Date(), tz);
 }
 
+function timeInTimeZone(instant: Date, tz: string): string {
+  const formatter = new Intl.DateTimeFormat('en-GB', {
+    timeZone: tz,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+  return formatter.format(instant);
+}
+
+function formatEntryRange(entry: TimeEntry, tz: string): string {
+  const start = timeInTimeZone(new Date(entry.timeInterval.start), tz);
+  const end = entry.timeInterval.end
+    ? timeInTimeZone(new Date(entry.timeInterval.end), tz)
+    : 'open';
+  return `${start}-${end}`;
+}
+
+function formatEntryLine(entry: TimeEntry, tz: string): string {
+  return `- ${formatEntryRange(entry, tz)}  ${entry.description || '(no description)'}`;
+}
+
+/**
+ * Fetches the entries that fall on a given local date (in tz), filtering
+ * out neighboring-day entries that a UTC day-range fetch can pull in near
+ * timezone boundaries.
+ */
+async function entriesOnDate(
+  workspaceId: string,
+  userId: string,
+  date: string,
+  tz: string
+): Promise<TimeEntry[]> {
+  const startIso = toUtcIso(date, '00:00', tz);
+  const endIso = toUtcIso(date, '23:59', tz);
+  const entries = await listTimeEntriesInRange(workspaceId, userId, startIso, endIso);
+  return entries.filter((e) => dateInTimeZone(new Date(e.timeInterval.start), tz) === date);
+}
+
 /**
  * Resolves the start date for a "month" or "week" period relative to today
  * in the given timezone. "month" is the first calendar day of the current
@@ -82,6 +130,15 @@ function periodStartDate(period: 'month' | 'week', tz: string): string {
   const daysSinceMonday = (dow + 6) % 7;
   cursor.setUTCDate(cursor.getUTCDate() - daysSinceMonday);
   return cursor.toISOString().slice(0, 10);
+}
+
+/**
+ * Formats a duration in hours as "2h" or "1.5h", rounded to one decimal
+ * place and dropping the decimal when it is a whole number.
+ */
+function formatDuration(hours: number): string {
+  const rounded = Math.round(hours * 10) / 10;
+  return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}h`;
 }
 
 const DEFAULT_EXPECTED_HOURS = 8;
@@ -111,10 +168,11 @@ server.registerTool(
       end: z.string().describe('End time, HH:MM (24h, local to CLOCKIFY_TZ)'),
       description: z.string().optional().default(''),
       project: z.string().optional().describe('Project name (exact match preferred)'),
+      task: z.string().optional().describe('Task name within the project (exact match preferred)'),
       workspace: z.string().optional().describe('Workspace name (exact match preferred)'),
     },
   },
-  async ({ date, start, end, description, project, workspace }) => {
+  async ({ date, start, end, description, project, task, workspace }) => {
     if (!process.env.API_KEY) {
       return missingApiKeyResponse();
     }
@@ -132,6 +190,17 @@ server.registerTool(
       }
       const resolvedProject = projectResolution.value;
 
+      let taskId: string | undefined;
+      let taskName: string | undefined;
+      if (task) {
+        const taskResolution = await resolveTask(resolvedWorkspace.id, resolvedProject.id, task);
+        if (taskResolution.status === 'needs-selection') {
+          return textResponse(taskResolution.message);
+        }
+        taskId = taskResolution.value.id;
+        taskName = taskResolution.value.name;
+      }
+
       const tz = getTimeZone();
       const startIso = toUtcIso(date, start, tz);
       const endIso = toUtcIso(date, end, tz);
@@ -142,11 +211,16 @@ server.registerTool(
         billable: true,
         description: description ?? '',
         projectId: resolvedProject.id,
+        ...(taskId ? { taskId } : {}),
       });
 
-      return textResponse(
-        `Created time entry on ${date} from ${start} to ${end} in workspace "${resolvedWorkspace.name}", project "${resolvedProject.name}".`
-      );
+      let summary = `Created time entry on ${date} from ${start} to ${end} in workspace "${resolvedWorkspace.name}", project "${resolvedProject.name}"`;
+      if (taskName) {
+        summary += `, task "${taskName}"`;
+      }
+      summary += '.';
+
+      return textResponse(summary);
     } catch (error) {
       return textResponse(error instanceof Error ? error.message : String(error), true);
     }
@@ -352,6 +426,355 @@ server.registerTool(
         `from ${resolvedStartDate} to ${effectiveEndDate} (expected ${expected}h/day):`;
 
       return textResponse(`${header}\n\n${lines.join('\n')}\n\n${summary}`);
+    } catch (error) {
+      return textResponse(error instanceof Error ? error.message : String(error), true);
+    }
+  }
+);
+
+server.registerTool(
+  'delete_time_entry',
+  {
+    title: 'Delete a Clockify time entry',
+    description:
+      'Deletes existing time entries on a given date, so they can be recreated cleanly. If ' +
+      '"start" is given, only the entry starting at that time is deleted; otherwise every entry ' +
+      'on that date is deleted.',
+    inputSchema: {
+      date: z.string().describe('Date of the entry to delete, YYYY-MM-DD'),
+      start: z
+        .string()
+        .optional()
+        .describe(
+          'Start time HH:MM (24h) of the specific entry to delete. If omitted, ALL entries on that date are deleted.'
+        ),
+      workspace: z.string().optional().describe('Workspace name (exact match preferred)'),
+    },
+  },
+  async ({ date, start, workspace }) => {
+    if (!process.env.API_KEY) {
+      return missingApiKeyResponse();
+    }
+
+    try {
+      const workspaceResolution = await resolveWorkspace(workspace);
+      if (workspaceResolution.status === 'needs-selection') {
+        return textResponse(workspaceResolution.message);
+      }
+      const resolvedWorkspace = workspaceResolution.value;
+
+      const user = await getCurrentUser();
+      const tz = getTimeZone();
+
+      const dayEntries = await entriesOnDate(resolvedWorkspace.id, user.id, date, tz);
+      if (dayEntries.length === 0) {
+        return textResponse(
+          `No time entries found on ${date} in workspace "${resolvedWorkspace.name}".`
+        );
+      }
+
+      let targets = dayEntries;
+      if (start) {
+        targets = dayEntries.filter(
+          (e) => timeInTimeZone(new Date(e.timeInterval.start), tz) === start
+        );
+        if (targets.length === 0) {
+          const list = dayEntries.map((e) => formatEntryLine(e, tz)).join('\n');
+          return textResponse(
+            `No entry starting at ${start} was found on ${date}. Entries on that day:\n${list}`
+          );
+        }
+      }
+
+      for (const entry of targets) {
+        await deleteTimeEntry(resolvedWorkspace.id, entry.id);
+      }
+
+      const summary = targets.map((e) => formatEntryLine(e, tz)).join('\n');
+      return textResponse(
+        `Deleted ${targets.length} time entry(ies) on ${date} in workspace "${resolvedWorkspace.name}":\n${summary}`
+      );
+    } catch (error) {
+      return textResponse(error instanceof Error ? error.message : String(error), true);
+    }
+  }
+);
+
+server.registerTool(
+  'update_time_entry',
+  {
+    title: 'Update a Clockify time entry',
+    description:
+      "Changes an existing time entry's times, date, project, task, or description. The target " +
+      'entry is identified by its current date and start time; if that does not match exactly ' +
+      "one entry, the tool returns the day's entries instead of guessing. Changing the project " +
+      'without specifying a new task clears any task the entry had, since a task belongs to a ' +
+      'specific project.',
+    inputSchema: {
+      date: z.string().describe('Date the entry currently falls on, YYYY-MM-DD'),
+      start: z.string().describe('Current start time HH:MM (24h) identifying the entry'),
+      newStart: z.string().optional().describe('New start time HH:MM'),
+      newEnd: z.string().optional().describe('New end time HH:MM'),
+      newDate: z.string().optional().describe('Move the entry to this date, YYYY-MM-DD'),
+      description: z.string().optional().describe('New description'),
+      project: z.string().optional().describe('Move the entry to this project (by name)'),
+      task: z
+        .string()
+        .optional()
+        .describe('Move the entry to this task within the target project (by name)'),
+      workspace: z.string().optional().describe('Workspace name (exact match preferred)'),
+    },
+  },
+  async ({ date, start, newStart, newEnd, newDate, description, project, task, workspace }) => {
+    if (!process.env.API_KEY) {
+      return missingApiKeyResponse();
+    }
+
+    try {
+      const workspaceResolution = await resolveWorkspace(workspace);
+      if (workspaceResolution.status === 'needs-selection') {
+        return textResponse(workspaceResolution.message);
+      }
+      const resolvedWorkspace = workspaceResolution.value;
+
+      const user = await getCurrentUser();
+      const tz = getTimeZone();
+
+      const dayEntries = await entriesOnDate(resolvedWorkspace.id, user.id, date, tz);
+      if (dayEntries.length === 0) {
+        return textResponse(
+          `No time entries found on ${date} in workspace "${resolvedWorkspace.name}".`
+        );
+      }
+
+      const matches = dayEntries.filter(
+        (e) => timeInTimeZone(new Date(e.timeInterval.start), tz) === start
+      );
+      if (matches.length !== 1) {
+        const list = dayEntries.map((e) => formatEntryLine(e, tz)).join('\n');
+        const reason =
+          matches.length === 0
+            ? `No entry starting at ${start} was found on ${date}.`
+            : `Multiple entries starting at ${start} were found on ${date}.`;
+        return textResponse(`${reason} Entries on that day:\n${list}`);
+      }
+      const entry = matches[0];
+
+      let projectId = entry.projectId;
+      let projectName: string | undefined;
+      if (project) {
+        const projectResolution = await resolveProject(resolvedWorkspace.id, project);
+        if (projectResolution.status === 'needs-selection') {
+          return textResponse(projectResolution.message);
+        }
+        projectId = projectResolution.value.id;
+        projectName = projectResolution.value.name;
+      }
+      if (!projectId) {
+        return textResponse(
+          'This entry has no project set. Please provide "project" to update it.',
+          true
+        );
+      }
+
+      let taskId: string | undefined;
+      let taskName: string | undefined;
+      if (task) {
+        const taskResolution = await resolveTask(resolvedWorkspace.id, projectId, task);
+        if (taskResolution.status === 'needs-selection') {
+          return textResponse(taskResolution.message);
+        }
+        taskId = taskResolution.value.id;
+        taskName = taskResolution.value.name;
+      } else if (!project) {
+        taskId = entry.taskId ?? undefined;
+      }
+      // If project changed and no task was given, taskId stays undefined:
+      // a task belonging to the old project is invalid under the new one.
+
+      const origStartLocal = timeInTimeZone(new Date(entry.timeInterval.start), tz);
+      const origEndLocal = entry.timeInterval.end
+        ? timeInTimeZone(new Date(entry.timeInterval.end), tz)
+        : undefined;
+
+      const effectiveDate = newDate || date;
+      const effectiveStart = newStart || origStartLocal;
+      const effectiveEnd = newEnd || origEndLocal;
+      if (!effectiveEnd) {
+        return textResponse(
+          'This entry has no end time (still running). Please provide "newEnd" to update it.',
+          true
+        );
+      }
+
+      const startIso = toUtcIso(effectiveDate, effectiveStart, tz);
+      const endIso = toUtcIso(effectiveDate, effectiveEnd, tz);
+      const effectiveDescription = description ?? entry.description ?? '';
+      const billable = entry.billable ?? true;
+
+      await updateTimeEntry(resolvedWorkspace.id, entry.id, {
+        start: startIso,
+        end: endIso,
+        billable,
+        description: effectiveDescription,
+        projectId,
+        ...(taskId ? { taskId } : {}),
+      });
+
+      let summary = `Updated time entry on ${effectiveDate} from ${effectiveStart} to ${effectiveEnd} in workspace "${resolvedWorkspace.name}"`;
+      if (projectName) {
+        summary += `, project "${projectName}"`;
+      }
+      if (taskName) {
+        summary += `, task "${taskName}"`;
+      }
+      if (effectiveDescription) {
+        summary += `, description "${effectiveDescription}"`;
+      }
+      summary += '.';
+
+      return textResponse(summary);
+    } catch (error) {
+      return textResponse(error instanceof Error ? error.message : String(error), true);
+    }
+  }
+);
+
+server.registerTool(
+  'list_time_entries',
+  {
+    title: 'List Clockify time entries',
+    description:
+      'Lists logged time entries in a date range with project and task names, grouped by date ' +
+      'with per-day and grand totals. Read-only: use this to see a "before" snapshot before ' +
+      'bulk-editing entries with the other tools. The range starts from an explicit startDate or ' +
+      'from the beginning of the current month or week; it ends today unless endDate is given. ' +
+      'Still-running entries are shown but excluded from totals.',
+    inputSchema: {
+      startDate: z
+        .string()
+        .optional()
+        .describe('Range start, YYYY-MM-DD. Takes precedence over "period".'),
+      period: z
+        .enum(['month', 'week'])
+        .optional()
+        .describe(
+          'Start from the beginning of the current month or week (Monday). Ignored if startDate is given.'
+        ),
+      endDate: z.string().optional().describe('Range end, YYYY-MM-DD (defaults to today)'),
+      workspace: z.string().optional().describe('Workspace name (exact match preferred)'),
+    },
+  },
+  async ({ startDate, period, endDate, workspace }) => {
+    if (!process.env.API_KEY) {
+      return missingApiKeyResponse();
+    }
+
+    const tz = getTimeZone();
+
+    let resolvedStartDate: string;
+    if (startDate) {
+      resolvedStartDate = startDate;
+    } else if (period) {
+      resolvedStartDate = periodStartDate(period, tz);
+    } else {
+      return textResponse(
+        'Please provide either "startDate" (YYYY-MM-DD) or "period" ("month" or "week").',
+        true
+      );
+    }
+
+    const effectiveEndDate = endDate || todayInTimeZone(tz);
+
+    try {
+      const workspaceResolution = await resolveWorkspace(workspace);
+      if (workspaceResolution.status === 'needs-selection') {
+        return textResponse(workspaceResolution.message);
+      }
+      const resolvedWorkspace = workspaceResolution.value;
+
+      const user = await getCurrentUser();
+
+      const startIso = toUtcIso(resolvedStartDate, '00:00', tz);
+      const endIso = toUtcIso(effectiveEndDate, '23:59', tz);
+
+      const entries = await listTimeEntriesInRange(resolvedWorkspace.id, user.id, startIso, endIso);
+
+      if (entries.length === 0) {
+        return textResponse(
+          `No time entries found in workspace "${resolvedWorkspace.name}" from ${resolvedStartDate} to ${effectiveEndDate}.`
+        );
+      }
+
+      const projects = await listProjects(resolvedWorkspace.id);
+      const projectNameById = new Map(projects.map((p) => [p.id, p.name]));
+
+      const taskNameByProjectId = new Map<string, Map<string, string>>();
+      for (const entry of entries) {
+        if (!entry.projectId || !entry.taskId) {
+          continue;
+        }
+        if (!taskNameByProjectId.has(entry.projectId)) {
+          const tasks = await listTasks(resolvedWorkspace.id, entry.projectId);
+          taskNameByProjectId.set(entry.projectId, new Map(tasks.map((t) => [t.id, t.name])));
+        }
+      }
+
+      const entriesByDate = new Map<string, TimeEntry[]>();
+      for (const entry of entries) {
+        const localDate = dateInTimeZone(new Date(entry.timeInterval.start), tz);
+        if (!entriesByDate.has(localDate)) {
+          entriesByDate.set(localDate, []);
+        }
+        (entriesByDate.get(localDate) as TimeEntry[]).push(entry);
+      }
+
+      const sortedDates = [...entriesByDate.keys()].sort();
+
+      const dayBlocks: string[] = [];
+      let grandTotalHours = 0;
+
+      for (const date of sortedDates) {
+        const dayEntries = [...(entriesByDate.get(date) as TimeEntry[])].sort((a, b) =>
+          a.timeInterval.start < b.timeInterval.start ? -1 : 1
+        );
+
+        const lines: string[] = [];
+        let dayTotalHours = 0;
+
+        for (const entry of dayEntries) {
+          const projectLabel = entry.projectId
+            ? (projectNameById.get(entry.projectId) ?? entry.projectId)
+            : 'no project';
+          const taskLabel = entry.taskId
+            ? ((entry.projectId && taskNameByProjectId.get(entry.projectId)?.get(entry.taskId)) ??
+              entry.taskId)
+            : '-';
+          const description = entry.description ? `  ${entry.description}` : '';
+          const start = timeInTimeZone(new Date(entry.timeInterval.start), tz);
+
+          if (!entry.timeInterval.end) {
+            lines.push(`${start}-(running)  ${projectLabel} / ${taskLabel}${description}`);
+            continue;
+          }
+
+          const end = timeInTimeZone(new Date(entry.timeInterval.end), tz);
+          const hours =
+            (Date.parse(entry.timeInterval.end) - Date.parse(entry.timeInterval.start)) / 3_600_000;
+          dayTotalHours += hours;
+          lines.push(
+            `${start}-${end}  ${formatDuration(hours)}  ${projectLabel} / ${taskLabel}${description}`
+          );
+        }
+
+        grandTotalHours += dayTotalHours;
+        dayBlocks.push(`${date}\n${lines.join('\n')}\nSubtotal: ${formatDuration(dayTotalHours)}`);
+      }
+
+      const header = `Time entries in workspace "${resolvedWorkspace.name}" from ${resolvedStartDate} to ${effectiveEndDate}:`;
+      const footer = `Grand total: ${formatDuration(grandTotalHours)}`;
+
+      return textResponse(`${header}\n\n${dayBlocks.join('\n\n')}\n\n${footer}`);
     } catch (error) {
       return textResponse(error instanceof Error ? error.message : String(error), true);
     }
