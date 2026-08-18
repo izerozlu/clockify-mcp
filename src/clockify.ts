@@ -32,13 +32,30 @@ export interface CurrentUser {
   id: string;
 }
 
+export interface Task {
+  id: string;
+  name: string;
+}
+
 export interface TimeEntry {
   id: string;
   projectId: string | null;
+  taskId?: string | null;
+  description?: string;
+  billable?: boolean;
   timeInterval: {
     start: string;
     end: string | null;
   };
+}
+
+export interface UpdateTimeEntryInput {
+  start: string;
+  end: string;
+  billable: boolean;
+  description: string;
+  projectId: string;
+  taskId?: string;
 }
 
 export interface CreateTimeEntryInput {
@@ -47,6 +64,7 @@ export interface CreateTimeEntryInput {
   billable: boolean;
   description: string;
   projectId: string;
+  taskId?: string;
 }
 
 async function readErrorBody(response: Response): Promise<string> {
@@ -119,6 +137,24 @@ export async function listProjects(workspaceId: string): Promise<Project[]> {
   }));
 }
 
+export async function listTasks(workspaceId: string, projectId: string): Promise<Task[]> {
+  const response = await fetch(
+    `${API_BASE}/workspaces/${workspaceId}/projects/${projectId}/tasks?page-size=200`,
+    {
+      method: 'GET',
+      headers: headers(),
+    }
+  );
+
+  if (!response.ok) {
+    const body = await readErrorBody(response);
+    throw new Error(`Error fetching tasks: ${response.status} ${response.statusText} - ${body}`);
+  }
+
+  const data = (await response.json()) as Array<{ id: string; name: string }>;
+  return data.map((t) => ({ id: t.id, name: t.name }));
+}
+
 export async function listTimeEntriesInRange(
   workspaceId: string,
   userId: string,
@@ -173,6 +209,7 @@ export async function createTimeEntry(
       billable: entry.billable,
       description: entry.description,
       projectId: entry.projectId,
+      ...(entry.taskId ? { taskId: entry.taskId } : {}),
       tagIds: [],
       customFields: [],
     }),
@@ -186,4 +223,48 @@ export async function createTimeEntry(
   }
 
   return response.json();
+}
+
+export async function updateTimeEntry(
+  workspaceId: string,
+  entryId: string,
+  entry: UpdateTimeEntryInput
+): Promise<unknown> {
+  const response = await fetch(`${API_BASE}/workspaces/${workspaceId}/time-entries/${entryId}`, {
+    method: 'PUT',
+    headers: headers(),
+    body: JSON.stringify({
+      start: entry.start,
+      end: entry.end,
+      billable: entry.billable,
+      description: entry.description,
+      projectId: entry.projectId,
+      ...(entry.taskId ? { taskId: entry.taskId } : {}),
+      tagIds: [],
+      customFields: [],
+    }),
+  });
+
+  if (!response.ok) {
+    const body = await readErrorBody(response);
+    throw new Error(
+      `Error updating time entry: ${response.status} ${response.statusText} - ${body}`
+    );
+  }
+
+  return response.json();
+}
+
+export async function deleteTimeEntry(workspaceId: string, entryId: string): Promise<void> {
+  const response = await fetch(`${API_BASE}/workspaces/${workspaceId}/time-entries/${entryId}`, {
+    method: 'DELETE',
+    headers: headers(),
+  });
+
+  if (!response.ok) {
+    const body = await readErrorBody(response);
+    throw new Error(
+      `Error deleting time entry: ${response.status} ${response.statusText} - ${body}`
+    );
+  }
 }

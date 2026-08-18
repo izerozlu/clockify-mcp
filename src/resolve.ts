@@ -12,6 +12,7 @@ import {
   getCurrentUser,
   listProjects,
   listRecentEntries,
+  listTasks,
   listWorkspaces,
   type Project,
   type Workspace,
@@ -20,6 +21,7 @@ import {
 const RECENT_DAYS = 30;
 const MAX_WORKSPACE_CANDIDATES = 5;
 const MAX_PROJECT_CANDIDATES = 15;
+const MAX_TASK_CANDIDATES = 15;
 
 export type Resolution<T> =
   { status: 'resolved'; value: T } | { status: 'needs-selection'; message: string };
@@ -30,6 +32,11 @@ export interface ResolvedWorkspace {
 }
 
 export interface ResolvedProject {
+  id: string;
+  name: string;
+}
+
+export interface ResolvedTask {
   id: string;
   name: string;
 }
@@ -159,6 +166,33 @@ export async function resolveProject(
     message: `No project was specified and no recent entries were found in this workspace. Available projects:\n${formatCandidateList(
       fallback
     )}\n\nPlease call again with the "project" parameter set to one of these names.`,
+  };
+}
+
+export async function resolveTask(
+  workspaceId: string,
+  projectId: string,
+  name: string
+): Promise<Resolution<ResolvedTask>> {
+  const tasks = await listTasks(workspaceId, projectId);
+
+  const matches = tasks.filter((t) => t.name.toLowerCase() === name.toLowerCase());
+  if (matches.length === 1) {
+    return { status: 'resolved', value: { id: matches[0].id, name: matches[0].name } };
+  }
+
+  const partial = tasks.filter((t) => t.name.toLowerCase().includes(name.toLowerCase()));
+  const candidates = (partial.length > 0 ? partial : tasks).slice(0, MAX_TASK_CANDIDATES);
+  const reason =
+    matches.length === 0
+      ? `No task named "${name}" was found.`
+      : `Multiple tasks named "${name}" were found.`;
+
+  return {
+    status: 'needs-selection',
+    message: `${reason} ${partial.length > 0 ? 'Similar tasks' : 'Available tasks'}:\n${formatCandidateList(
+      candidates.map((t) => t.name)
+    )}\n\nPlease call again with the exact task name.`,
   };
 }
 
