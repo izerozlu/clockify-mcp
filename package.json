@@ -1,20 +1,22 @@
 {
-  "name": "clockify-mcp",
+  "name": "@izerozlu/clockify-mcp",
   "version": "1.0.0",
-  "description": "MCP server for creating Clockify time entries",
+  "description": "MCP server for managing Clockify time entries (create, list, edit, delete).",
   "type": "module",
   "bin": {
     "clockify-mcp": "dist/server.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md"
   ],
   "scripts": {
     "build": "tsc",
     "start": "node dist/server.js",
     "dev": "tsc --watch",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "prepublishOnly": "npm run build"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
@@ -26,5 +28,27 @@
     "@types/node": "^22.0.0",
     "prettier": "^3.3.3",
     "typescript": "^5.5.4"
-  }
+  },
+  "license": "MIT",
+  "author": "izerozlu",
+  "main": "dist/server.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/izerozlu/clockify-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/izerozlu/clockify-mcp/issues"
+  },
+  "homepage": "https://github.com/izerozlu/clockify-mcp#readme",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "clockify",
+    "time-tracking",
+    "time-entries",
+    "stdio"
+  ]
 }
