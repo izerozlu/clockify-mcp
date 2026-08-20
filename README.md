@@ -27,60 +27,59 @@ The two editing tools identify an entry by its date and its local start time (`H
 
 Copy `.env.example` to `.env` and fill it in, or pass these via your MCP client's `env` block (see below).
 
-## Installation
+## Install
 
-Clone the repository and build it:
+You do not need to clone or build anything. The server is published to npm and runs with `npx`, which downloads and starts it on demand. Point your MCP client at `npx -y @io_zlu/clockify-mcp` and give it your Clockify API key in the `env` block.
 
-```bash
-git clone https://github.com/izerozlu/clockify-mcp.git
-cd clockify-mcp
-npm install
-npm run build
-```
-
-The build compiles the server to `dist/server.js`. Note its absolute path (run `pwd` inside the repo), you'll need it when registering the server below.
-
-## Build and run
-
-```bash
-npm install
-npm run build
-npm start
-```
-
-`npm start` runs `node dist/server.js`, which speaks MCP over stdio.
-
-## Registering with an MCP client
+Get your API key from Clockify: Profile Settings -> API.
 
 ### Claude Code
 
-From the repo root, register the built server in one command:
+One command registers it for every project (`--scope user`):
 
 ```bash
 claude mcp add clockify \
   --scope user \
   --env API_KEY=your-clockify-key \
   --env CLOCKIFY_TZ=Europe/Istanbul \
-  -- node "$(pwd)/dist/server.js"
+  -- npx -y @io_zlu/clockify-mcp
 ```
 
-`--scope user` makes the server available in every directory. Drop the flag to register it only for the current project (the default `local` scope).
+Drop `--scope user` to register it only for the current project (the default `local` scope).
 
 ### Other MCP clients
 
-Add an entry like this to your MCP client's configuration (adjust the path and env values for your machine):
+Add an entry like this to your MCP client's configuration:
 
 ```json
 {
   "mcpServers": {
     "clockify": {
-      "command": "node",
-      "args": ["/absolute/path/to/clockify-mcp/dist/server.js"],
+      "command": "npx",
+      "args": ["-y", "@io_zlu/clockify-mcp"],
       "env": { "API_KEY": "your-clockify-key", "CLOCKIFY_TZ": "Europe/Istanbul" }
     }
   }
 }
 ```
+
+### Installing with an AI agent
+
+You can ask your coding agent to do the whole thing: "read the `@io_zlu/clockify-mcp` GitHub repo and install it." The agent should ask you for your Clockify API key, then register the server with the Claude Code command (or the JSON block) above, using `npx -y @io_zlu/clockify-mcp` as the command. No clone or build step is involved.
+
+## From source (development)
+
+Only needed if you want to change the server itself.
+
+```bash
+git clone https://github.com/izerozlu/clockify-mcp.git
+cd clockify-mcp
+npm install
+npm run build   # compiles src/ to dist/server.js
+npm start       # runs node dist/server.js over stdio
+```
+
+To register a local build instead of the npm package, point the client at the built file with an absolute path, for example `-- node "$(pwd)/dist/server.js"`.
 
 ## Tool reference
 

@@ -13,6 +13,23 @@ A stdio MCP server that talks to the Clockify REST API. All source lives in `src
 `npm run build` compiles to `dist/`. Format with `npm run format` (Prettier config in
 `.prettierrc.json`: single quotes, semicolons, 100 column width, 2 space indent).
 
+## Installing this MCP for a user
+
+If a user asks you to "install this MCP" (rather than develop it), do **not** clone or build.
+The package is published to npm and runs with `npx`. Steps:
+
+1. Ask the user for their Clockify API key (`API_KEY`, required) and, optionally, their
+   timezone (`CLOCKIFY_TZ`, an IANA name like `Europe/Istanbul`; defaults to the system
+   timezone). Do not invent a key.
+2. Register the server with their MCP client, using `npx -y @io_zlu/clockify-mcp` as the
+   command and the values from step 1 in the `env` block.
+   - Claude Code: `claude mcp add clockify --scope user --env API_KEY=<key> --env CLOCKIFY_TZ=<tz> -- npx -y @io_zlu/clockify-mcp` (`--scope user` makes it available in every project).
+   - Other clients: add an `mcpServers.clockify` entry with `command: "npx"`, `args: ["-y", "@io_zlu/clockify-mcp"]`, and the `env` block.
+3. Confirm it connected (for Claude Code, `claude mcp get clockify` should show
+   `Status: connected`). The `clockify` tools are then available in the user's environment.
+
+See `README.md` "Install" for the exact command and JSON block.
+
 ## `docs/features/`
 
 `docs/features/` is the feature history of this repo. It records **why** a change was made
