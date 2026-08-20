@@ -2,7 +2,7 @@
 
 Packages the server for distribution on the npm registry so users can install it
 with `npx` instead of cloning and building from source. The published name is the
-scoped `@izerozlu/clockify-mcp`. The server's runtime behavior and tool surface
+scoped `@io_zlu/clockify-mcp`. The server's runtime behavior and tool surface
 are unchanged; this is purely packaging, metadata, and documentation.
 
 ---
@@ -13,7 +13,7 @@ are unchanged; this is purely packaging, metadata, and documentation.
   - Adds a `#!/usr/bin/env node` shebang so the file runs as an executable when
     invoked through the `bin` entry (required for `npx` and the `clockify-mcp` bin).
 - `package.json`
-  - Renames the package to the scoped name `@izerozlu/clockify-mcp` (the unscoped
+  - Renames the package to the scoped name `@io_zlu/clockify-mcp` (the unscoped
     `clockify-mcp` name is unavailable).
   - Adds publishing metadata: `license` (MIT), `author`, `main`, `engines`
     (`node >=18`), `repository`, `bugs`, `homepage`, and `keywords`.
@@ -23,7 +23,7 @@ are unchanged; this is purely packaging, metadata, and documentation.
   - New MIT license file, copyright 2026 izerozlu.
 - `README.md`
   - Replaces the clone-and-build "Installation" flow with an "Install" section
-    that uses `npx -y @izerozlu/clockify-mcp` for Claude Code and other MCP clients.
+    that uses `npx -y @io_zlu/clockify-mcp` for Claude Code and other MCP clients.
   - Adds an "Installing with an AI agent" note and a "From source (development)"
     section that keeps the clone/build instructions for contributors.
 - `AGENTS.md`
@@ -44,9 +44,9 @@ done in this diff.
 
 ### Pending
 
-1. **Publish to npm.** Requires an interactive `npm login` as user `izerozlu`,
+1. **Publish to npm.** Requires an interactive `npm login` as the `io_zlu` scope owner,
    then `npm publish --access public` (the scoped name needs `--access public`).
-2. **Install via npx.** `npx -y @izerozlu/clockify-mcp` can only be verified after
+2. **Install via npx.** `npx -y @io_zlu/clockify-mcp` can only be verified after
    the package is published.
 
 Not yet published. The package builds and packs cleanly, but the npm publish and

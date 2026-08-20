@@ -1,5 +1,5 @@
 {
-  "name": "@izerozlu/clockify-mcp",
+  "name": "@io_zlu/clockify-mcp",
   "version": "1.0.0",
   "description": "MCP server for managing Clockify time entries (create, list, edit, delete).",
   "type": "module",
